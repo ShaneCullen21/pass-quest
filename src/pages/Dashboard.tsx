@@ -1,314 +1,299 @@
-import { useEffect, useState } from "react";
-import { useNavigate, Link } from "react-router-dom";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useMemo, useState } from "react";
+import { AlertCircle, ArrowRight, CheckCircle2, ClipboardCheck, FileCheck2, GitBranch, Home, PackageCheck, ShieldCheck, Users } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { Navigation } from "@/components/ui/navigation";
-import { StatsCard } from "@/components/dashboard/StatsCard";
-import { ActionCard } from "@/components/dashboard/ActionCard";
-import { ProfileDropdown } from "@/components/ui/profile-dropdown";
-import { DocumentCreationModal } from "@/components/dashboard/DocumentCreationModal";
-import { SortableTableHeader } from "@/components/ui/sortable-table-header";
-import { useTableSort } from "@/hooks/useTableSort";
-import { useAuth } from "@/hooks/useAuth";
-import { useProfile } from "@/contexts/ProfileContext";
-import { supabase } from "@/integrations/supabase/client";
-import { MoreHorizontal, Search, Bell, HelpCircle } from "lucide-react";
-import { format } from "date-fns";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Progress } from "@/components/ui/progress";
+import { Separator } from "@/components/ui/separator";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+
+const roles = [
+  { id: "buyer", label: "Buyer / Retailer", icon: FileCheck2 },
+  { id: "supplier", label: "Supplier", icon: Users },
+  { id: "ops", label: "Ops / Processor", icon: ClipboardCheck },
+  { id: "admin", label: "Admin / Compliance", icon: ShieldCheck },
+] as const;
+
+type RoleId = (typeof roles)[number]["id"];
 
 const Dashboard = () => {
-  const { user, loading, signOut } = useAuth();
-  const { profile, loading: profileLoading } = useProfile();
-  const navigate = useNavigate();
-  const [modalOpen, setModalOpen] = useState(false);
-  const [selectedDocumentType, setSelectedDocumentType] = useState<"proposal" | "contract" | "invoice">("proposal");
-  const [documents, setDocuments] = useState<any[]>([]);
-  const [documentsLoading, setDocumentsLoading] = useState(true);
+  const [selectedRole, setSelectedRole] = useState<RoleId>("buyer");
 
-  // All hooks must be called before any early returns
-  const { sortedData, sortConfig, handleSort } = useTableSort(documents);
+  const [reportTemplateSelected, setReportTemplateSelected] = useState(false);
+  const [reportScopeSelected, setReportScopeSelected] = useState(false);
+  const [supplierPackageSubmitted, setSupplierPackageSubmitted] = useState(false);
+  const [opsGapsClosed, setOpsGapsClosed] = useState(false);
+  const [adminImpactReviewed, setAdminImpactReviewed] = useState(false);
 
-  const getStatusVariant = (status: string): "default" | "secondary" | "destructive" | "outline" => {
-    const statusMap: Record<string, "default" | "secondary" | "destructive" | "outline"> = {
-      active: "default",
-      completed: "secondary", 
-      draft: "outline",
-      sent: "default",
-      accepted: "secondary",
-      rejected: "destructive",
-      terminated: "destructive",
-      paid: "secondary",
-      overdue: "destructive",
-      "awaiting signatures": "default"
-    };
-    return statusMap[status] || "outline";
-  };
+  const validationReady = reportTemplateSelected && reportScopeSelected && supplierPackageSubmitted && opsGapsClosed;
 
-  const fetchRecentDocuments = async () => {
-    if (!user) return;
-    
-    setDocumentsLoading(true);
-    try {
-      const { data: docs, error } = await supabase
-        .from('documents')
-        .select(`
-          id,
-          title,
-          status,
-          updated_at,
-          type,
-          project_id,
-          projects (
-            id,
-            name
-          )
-        `)
-        .eq('user_id', user.id)
-        .order('updated_at', { ascending: false })
-        .limit(10);
-
-      if (error) {
-        console.error('Error fetching documents:', error);
-        setDocuments([]);
-      } else {
-        const enriched = (docs || []).map(d => ({
-          ...d,
-          project_name: d.projects?.name || null,
-        }));
-
-        setDocuments(enriched);
-      }
-    } catch (error) {
-      console.error('Error in fetchRecentDocuments:', error);
-      setDocuments([]);
-    } finally {
-      setDocumentsLoading(false);
-    }
-  };
-
-  const handleActionCardClick = (type: "proposal" | "contract" | "invoice" | "flow") => {
-    if (type === "flow") {
-      // Handle flow differently if needed
-      return;
-    }
-    setSelectedDocumentType(type);
-    setModalOpen(true);
-  };
-
-
-  useEffect(() => {
-    if (!loading && !user) {
-      navigate("/auth");
-    } else if (user) {
-      fetchRecentDocuments();
-    }
-  }, [user, loading, navigate]);
-
-  if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
-        <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto mb-4"></div>
-          <p className="text-muted-foreground">Loading...</p>
-        </div>
-      </div>
-    );
-  }
-
-  if (!user) {
-    return null;
-  }
+  const readinessProgress = useMemo(() => {
+    const checks = [reportTemplateSelected, reportScopeSelected, supplierPackageSubmitted, opsGapsClosed];
+    return (checks.filter(Boolean).length / checks.length) * 100;
+  }, [opsGapsClosed, reportScopeSelected, reportTemplateSelected, supplierPackageSubmitted]);
 
   return (
-    <div className="min-h-screen bg-background">
-      {/* Top Navigation */}
-      <header className="border-b border-border bg-background">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4">
-          <div className="flex items-center justify-between">
-            <Navigation />
-            
-            {/* Desktop User Actions */}
-            <div className="hidden sm:flex items-center space-x-3">
-              <Button variant="ghost" size="icon" className="text-muted-foreground">
-                <Search className="h-5 w-5" />
-              </Button>
-              <Button variant="ghost" size="icon" className="text-muted-foreground">
-                <Bell className="h-5 w-5" />
-              </Button>
-              <Button variant="ghost" size="icon" className="text-muted-foreground">
-                <HelpCircle className="h-5 w-5" />
-              </Button>
-              
-              <div className="ml-4">
-                <ProfileDropdown />
-              </div>
-            </div>
-
-            {/* Mobile User Actions */}
-            <div className="sm:hidden">
-              <ProfileDropdown />
-            </div>
+    <div className="min-h-screen bg-slate-50">
+      <header className="border-b bg-white">
+        <div className="mx-auto flex w-full max-w-7xl flex-col gap-3 px-4 py-6 sm:px-6 lg:px-8">
+          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Home className="h-4 w-4" />
+            Trace Register / ORIGIN · Core System Proof (Pre-MVP)
+          </div>
+          <div className="space-y-2">
+            <h1 className="text-3xl font-semibold tracking-tight">Reporting-Driven Traceability & Compliance</h1>
+            <p className="max-w-4xl text-muted-foreground">
+              Functional concept prototype showing how rules are defined once, data is collected clearly, readiness is
+              validated early, and reporting becomes a predictable outcome.
+            </p>
           </div>
         </div>
       </header>
 
-      {/* Main Content */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-8">
-        {/* Welcome Section */}
-        <div className="mb-8">
-          <h1 className="text-3xl font-semibold text-foreground mb-6">
-            Welcome back, {profileLoading ? 'Loading...' : (profile?.first_name || user?.email?.split('@')[0] || 'User')}!
-          </h1>
-          
-          {/* Stats Section */}
-          <div className="mb-8">
-            <div className="flex items-baseline space-x-2 mb-4">
-              <span className="text-muted-foreground">Gross invoice amount</span>
-              <Button variant="outline" size="sm" className="text-xs">This week</Button>
-            </div>
-            <div className="text-4xl font-bold text-foreground mb-6">$2,400.00</div>
-            
-            <div className="flex items-center space-x-6">
-              <StatsCard label="PAID" amount="$600.00" variant="paid" />
-              <StatsCard label="DUE" amount="$1,000.00" variant="due" />
-              <StatsCard label="PAST DUE" amount="$800.00" variant="pastdue" />
-            </div>
-          </div>
-        </div>
-
-        {/* Action Cards */}
-        <div className="mb-8">
-          <h2 className="text-xl font-semibold text-foreground mb-6">What would you like to do?</h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-            <ActionCard type="proposal" onClick={() => handleActionCardClick("proposal")} />
-            <ActionCard type="contract" onClick={() => handleActionCardClick("contract")} />
-            <ActionCard type="invoice" onClick={() => handleActionCardClick("invoice")} />
-            <ActionCard type="flow" onClick={() => handleActionCardClick("flow")} />
-          </div>
-        </div>
-
-        {/* Latest Updates */}
+      <main className="mx-auto grid w-full max-w-7xl gap-6 px-4 py-8 sm:px-6 lg:px-8">
         <Card>
           <CardHeader>
-            <div className="flex items-center justify-between">
-              <CardTitle className="text-xl font-semibold">Latest updates</CardTitle>
-              <Button variant="outline" size="sm" asChild>
-                <Link to="/projects">View all projects</Link>
-              </Button>
-            </div>
+            <CardTitle>System Readiness Gate (Cross-Flow)</CardTitle>
+            <CardDescription>
+              Validation is a first-class gate. Reporting and PO submission are blocked until operational readiness is complete.
+            </CardDescription>
           </CardHeader>
-          <CardContent>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <SortableTableHeader 
-                    sortKey="title" 
-                    currentSortKey={sortConfig.key} 
-                    sortDirection={sortConfig.direction}
-                    onSort={handleSort}
-                  >
-                    Document name
-                  </SortableTableHeader>
-                  <SortableTableHeader 
-                    sortKey="type" 
-                    currentSortKey={sortConfig.key} 
-                    sortDirection={sortConfig.direction}
-                    onSort={handleSort}
-                  >
-                    Type
-                  </SortableTableHeader>
-                  <SortableTableHeader 
-                    sortKey="status" 
-                    currentSortKey={sortConfig.key} 
-                    sortDirection={sortConfig.direction}
-                    onSort={handleSort}
-                  >
-                    Status
-                  </SortableTableHeader>
-                  <SortableTableHeader 
-                    sortKey="project_name" 
-                    currentSortKey={sortConfig.key} 
-                    sortDirection={sortConfig.direction}
-                    onSort={handleSort}
-                  >
-                    Project
-                  </SortableTableHeader>
-                  <SortableTableHeader 
-                    sortKey="updated_at" 
-                    currentSortKey={sortConfig.key} 
-                    sortDirection={sortConfig.direction}
-                    onSort={handleSort}
-                  >
-                    Last edited
-                  </SortableTableHeader>
-                  
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {documentsLoading ? (
-                  <TableRow>
-                    <TableCell colSpan={5} className="text-center py-8 text-muted-foreground">
-                      Loading recent documents...
-                    </TableCell>
-                  </TableRow>
-                ) : sortedData.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={5} className="text-center py-8 text-muted-foreground">
-                      No documents found. Create your first document to get started!
-                    </TableCell>
-                  </TableRow>
+          <CardContent className="space-y-4">
+            <Progress value={readinessProgress} />
+            <div className="grid gap-2 text-sm sm:grid-cols-2 lg:grid-cols-4">
+              <GateStatus label="Report template selected" ready={reportTemplateSelected} />
+              <GateStatus label="Report scope defined" ready={reportScopeSelected} />
+              <GateStatus label="Supplier package accepted" ready={supplierPackageSubmitted} />
+              <GateStatus label="PO gaps resolved" ready={opsGapsClosed} />
+            </div>
+            <div className="rounded-md border bg-white p-3">
+              <p className="text-sm">
+                Report execution status:{" "}
+                {validationReady ? (
+                  <Badge className="ml-2" variant="default">
+                    Ready to Run
+                  </Badge>
                 ) : (
-                  sortedData.map((document: any) => (
-                    <TableRow key={document.id}>
-                      <TableCell>
-                        <Link 
-                          to={`/document-editor?documentId=${document.id}&projectId=${document.project_id}`}
-                          className="font-medium hover:underline text-primary"
-                        >
-                          {document.title}
-                        </Link>
-                      </TableCell>
-                      <TableCell>
-                        <span className="capitalize">{document.type}</span>
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant={getStatusVariant(document.status)}>
-                          {document.status.charAt(0).toUpperCase() + document.status.slice(1)}
-                        </Badge>
-                      </TableCell>
-                      <TableCell>
-                        {document.project_name ? (
-                          <Link 
-                            to={`/projects/${document.project_id}`}
-                            className="hover:underline text-primary"
-                          >
-                            {document.project_name}
-                          </Link>
-                        ) : (
-                          <span className="text-muted-foreground">No project</span>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-muted-foreground">
-                        {format(new Date(document.updated_at), "MMM dd, yyyy 'at' h:mm a")}
-                      </TableCell>
-                    </TableRow>
-                  ))
+                  <Badge className="ml-2" variant="destructive">
+                    Blocked by Validation
+                  </Badge>
                 )}
-              </TableBody>
-            </Table>
+              </p>
+            </div>
+          </CardContent>
+        </Card>
+
+        <Tabs value={selectedRole} onValueChange={(value) => setSelectedRole(value as RoleId)}>
+          <TabsList className="grid h-auto w-full grid-cols-2 gap-2 bg-transparent p-0 md:grid-cols-4">
+            {roles.map((role) => {
+              const Icon = role.icon;
+              return (
+                <TabsTrigger key={role.id} value={role.id} className="h-auto justify-start gap-2 border bg-white px-3 py-2">
+                  <Icon className="h-4 w-4" />
+                  <span className="text-left">{role.label}</span>
+                </TabsTrigger>
+              );
+            })}
+          </TabsList>
+
+          <TabsContent value="buyer" className="mt-4">
+            <Card>
+              <CardHeader>
+                <CardTitle>Buyer Flow · Generate Compliant Report</CardTitle>
+                <CardDescription>Home → Generate Report → Wizard (Template → Scope) → Validation Gate → Run</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="grid gap-3 md:grid-cols-2">
+                  <StepCard
+                    step="1. Select Template"
+                    state={reportTemplateSelected ? "Done" : "Required"}
+                    description="Choose a reporting template mapped to shared compliance rules."
+                    actionLabel={reportTemplateSelected ? "Template Selected" : "Select Template"}
+                    onAction={() => setReportTemplateSelected(true)}
+                    disabled={reportTemplateSelected}
+                  />
+                  <StepCard
+                    step="2. Define Scope"
+                    state={reportScopeSelected ? "Done" : "Required"}
+                    description="Set reporting period and PO scope before execution."
+                    actionLabel={reportScopeSelected ? "Scope Confirmed" : "Define Scope"}
+                    onAction={() => setReportScopeSelected(true)}
+                    disabled={reportScopeSelected}
+                  />
+                </div>
+                <Separator />
+                <div className="flex items-center justify-between rounded-md border bg-slate-50 p-4">
+                  <div>
+                    <p className="font-medium">Validation Gate</p>
+                    <p className="text-sm text-muted-foreground">Blocked if supplier or PO readiness states are incomplete.</p>
+                  </div>
+                  <Button disabled={!validationReady}>Run Report</Button>
+                </div>
+              </CardContent>
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="supplier" className="mt-4">
+            <Card>
+              <CardHeader>
+                <CardTitle>Supplier Flow · Requirement Distribution & Response</CardTitle>
+                <CardDescription>Home → Requirements → View package → Submit required data or propose changes</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="rounded-md border p-4">
+                  <p className="mb-2 font-medium">Requirement Package: Q2 Fiber Traceability</p>
+                  <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
+                    <li>Raw material origin country (required)</li>
+                    <li>Processing location and date (required)</li>
+                    <li>Certification attachment (required)</li>
+                  </ul>
+                </div>
+                <div className="flex flex-wrap gap-3">
+                  <Button onClick={() => setSupplierPackageSubmitted(true)} disabled={supplierPackageSubmitted}>
+                    Submit Required Data
+                  </Button>
+                  <Button variant="outline">Propose Requirement Change</Button>
+                </div>
+                <Badge variant={supplierPackageSubmitted ? "default" : "secondary"}>
+                  {supplierPackageSubmitted ? "Accepted / Ready for Validation" : "Pending Supplier Response"}
+                </Badge>
+              </CardContent>
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="ops" className="mt-4">
+            <Card>
+              <CardHeader>
+                <CardTitle>Ops Flow · Operational Readiness Workspace</CardTitle>
+                <CardDescription>Home → Operational Readiness → PO Workspace → PO Detail → Fix gaps → Re-validate</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="grid gap-3 md:grid-cols-3">
+                  <ReadinessTile label="PO-1042" status="ready" />
+                  <ReadinessTile label="PO-1043" status="blocked" />
+                  <ReadinessTile label="PO-1044" status="in-review" />
+                </div>
+                <div className="rounded-md border p-4">
+                  <p className="mb-1 font-medium">PO-1043 Detail</p>
+                  <p className="mb-3 text-sm text-muted-foreground">Missing supplier certification and unresolved quantity mismatch.</p>
+                  <Button onClick={() => setOpsGapsClosed(true)} disabled={opsGapsClosed}>
+                    {opsGapsClosed ? "Re-validated: PO Ready" : "Fix Gaps & Re-Validate"}
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="admin" className="mt-4">
+            <Card>
+              <CardHeader>
+                <CardTitle>Admin Flow · Rule Governance with Impact Awareness</CardTitle>
+                <CardDescription>Admin Workspace → Modify rules/templates → Impact analysis → Approve → Publish → Propagate</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="rounded-md border p-4">
+                  <p className="mb-2 font-medium">Rule Update Proposal</p>
+                  <p className="text-sm text-muted-foreground">Require "processing date precision" field for all cotton inputs.</p>
+                </div>
+                <div className="flex items-center gap-2 text-sm">
+                  <GitBranch className="h-4 w-4" />
+                  Impact analysis: 16 active POs, 3 templates, 8 supplier packages affected.
+                </div>
+                <div className="flex flex-wrap gap-3">
+                  <Button variant="outline" onClick={() => setAdminImpactReviewed(true)}>
+                    Approve Impact Review
+                  </Button>
+                  <Button disabled={!adminImpactReviewed}>Publish & Propagate</Button>
+                </div>
+              </CardContent>
+            </Card>
+          </TabsContent>
+        </Tabs>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Core Concept Coverage</CardTitle>
+            <CardDescription>What this proof demonstrates from the PRD scope.</CardDescription>
+          </CardHeader>
+          <CardContent className="grid gap-3 md:grid-cols-2">
+            <FeatureBullet label="FR-01 Role-Based Home" text="Single home with persona-specific entry points and priorities." />
+            <FeatureBullet label="FR-02 Validation First" text="Explicit blocked vs ready states visible before report execution." />
+            <FeatureBullet label="FR-03 Operational Readiness" text="PO-level status with gap remediation and re-validation path." />
+            <FeatureBullet label="FR-04 Guided Report Generation" text="Template and scope wizard with a validation gate before run." />
+            <FeatureBullet label="FR-05 Requirement Response" text="Clear requirement package and supplier response state." />
+            <FeatureBullet label="FR-06 Rule Governance" text="Rule edits with impact analysis before publish/propagation." />
           </CardContent>
         </Card>
       </main>
-
-      {/* Document Creation Modal */}
-      <DocumentCreationModal
-        isOpen={modalOpen}
-        onClose={() => setModalOpen(false)}
-        documentType={selectedDocumentType}
-      />
     </div>
   );
 };
+
+const GateStatus = ({ label, ready }: { label: string; ready: boolean }) => (
+  <div className="flex items-center gap-2">
+    {ready ? <CheckCircle2 className="h-4 w-4 text-green-600" /> : <AlertCircle className="h-4 w-4 text-amber-600" />}
+    <span>{label}</span>
+  </div>
+);
+
+const StepCard = ({
+  step,
+  state,
+  description,
+  actionLabel,
+  onAction,
+  disabled,
+}: {
+  step: string;
+  state: string;
+  description: string;
+  actionLabel: string;
+  onAction: () => void;
+  disabled?: boolean;
+}) => (
+  <Card className="border-dashed">
+    <CardHeader>
+      <CardTitle className="text-base">{step}</CardTitle>
+      <CardDescription>{description}</CardDescription>
+    </CardHeader>
+    <CardContent className="flex items-center justify-between">
+      <Badge variant={state === "Done" ? "default" : "secondary"}>{state}</Badge>
+      <Button size="sm" onClick={onAction} disabled={disabled}>
+        {actionLabel}
+        <ArrowRight className="ml-1 h-3 w-3" />
+      </Button>
+    </CardContent>
+  </Card>
+);
+
+const ReadinessTile = ({ label, status }: { label: string; status: "ready" | "blocked" | "in-review" }) => {
+  const config = {
+    ready: { tone: "default" as const, text: "Ready", icon: PackageCheck },
+    blocked: { tone: "destructive" as const, text: "Blocked", icon: AlertCircle },
+    "in-review": { tone: "secondary" as const, text: "In Review", icon: ClipboardCheck },
+  }[status];
+
+  const Icon = config.icon;
+
+  return (
+    <div className="rounded-md border bg-white p-4">
+      <p className="mb-2 font-medium">{label}</p>
+      <Badge variant={config.tone} className="mb-2">
+        {config.text}
+      </Badge>
+      <div className="flex items-center gap-2 text-sm text-muted-foreground">
+        <Icon className="h-4 w-4" />
+        PO readiness state is explicit.
+      </div>
+    </div>
+  );
+};
+
+const FeatureBullet = ({ label, text }: { label: string; text: string }) => (
+  <div className="rounded-md border bg-white p-4">
+    <p className="font-medium">{label}</p>
+    <p className="text-sm text-muted-foreground">{text}</p>
+  </div>
+);
 
 export default Dashboard;
